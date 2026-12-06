@@ -14,6 +14,30 @@ namespace ME::Jobs {
 // A job: a plain function called with the context it was submitted with.
 using JobFn = void (*)(void* context);
 
+// A job as one value: fn is called with context. Fill it directly for a free function, or use MakeJob for a member.
+class Job {
+   public:
+    JobFn fn = nullptr;
+    void* context = nullptr;
+};
+
+namespace Detail {
+template <typename T, void (T::*Method)()>
+void MemberJobThunk(void* object) {
+    (static_cast<T*>(object)->*Method)();
+}
+}  // namespace Detail
+
+// A Job that calls object->Method(); the thunk is generated at compile time. object must outlive the job.
+// Usage: jobs.Submit(MakeJob<GameMain, &GameMain::BuildPaths>(this), &counter).
+template <typename T, void (T::*Method)()>
+Job MakeJob(T* object) {
+    Job job;
+    job.fn = &Detail::MemberJobThunk<T, Method>;
+    job.context = object;
+    return job;
+}
+
 // Counts submitted jobs that have not finished; 0 = all done. Must outlive every job submitted with it.
 class JobCounter {
    public:
@@ -36,6 +60,11 @@ class JobSystem {
     // Runs fn(context). counter (may be null) is incremented before and decremented after the job runs.
     // Returns false (nothing runs) if fn is null or the system is not initialized.
     bool Submit(JobFn fn, void* context, JobCounter* counter);
+
+    // Same as Submit(job.fn, job.context, counter); for jobs made with MakeJob.
+    bool Submit(const Job& job, JobCounter* counter) {
+        return Submit(job.fn, job.context, counter);
+    }
 
     // Returns once counter reaches 0. The caller runs queued jobs while waiting, so it never idles on work.
     void Wait(JobCounter& counter);

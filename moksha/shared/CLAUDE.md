@@ -42,7 +42,10 @@ through `ICollisionListener`, which `Game` implements).
 
 ## Jobs (`jobs/`, namespace `ME::Jobs`)
 In progress: `JobSystem` (`JobFn` + context, `JobCounter`; inline mode only, 0 workers) and `ParallelFor`
-(skeleton). Must always work with 0 workers (all inline). Plan and steps:
+(`RangeFn` per chunk, at most workers + 1 chunks, caller runs chunk 0; `GetChunkCount` / `GetChunkRange`).
+Members via `MakeJob<T, &T::Method>` / `MakeRangeJob<T, &T::Method>` (compile-time thunks, as `Delegate::Make`).
+No nested jobs: only the main thread submits and waits.
+Must always work with 0 workers (all inline). Plan and steps:
 [docs/planned/job_system.md](../../docs/planned/job_system.md).
 
 ## Files (`file_io/`)

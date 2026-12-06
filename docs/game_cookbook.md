@@ -312,19 +312,40 @@ Callbacks take no arguments; keep the state they need in members.
 ```cpp
 #include "moksha/shared/jobs/job_system.h"
 
-// A job is a plain function and a context pointer; the context must outlive the job.
-static void BuildPath(void* context) {
-    static_cast<Enemy*>(context)->RebuildPath();
-}
-
+// A member job: Enemy::RebuildPath() takes no arguments. The object must outlive the job.
 ME::Jobs::JobCounter counter;
 for (Enemy& enemy : enemies) {
-    engine->jobs->Submit(&BuildPath, &enemy, &counter);
+    engine->jobs->Submit(ME::Jobs::MakeJob<Enemy, &Enemy::RebuildPath>(&enemy), &counter);
 }
 engine->jobs->Wait(counter);  // every job is done after this
+
+// A free function works too: a JobFn taking the context as void*.
+static void BuildPath(void* context) { static_cast<Enemy*>(context)->RebuildPath(); }
+engine->jobs->Submit(&BuildPath, &enemies[0], &counter);
 ```
 Jobs run inline on the caller for now; once worker threads exist they run in parallel, so a job must only
-touch its own context (or data nothing else writes until `Wait` returns).
+touch its own object (or data nothing else writes until `Wait` returns). Only the main thread submits and waits:
+a job never submits other jobs.
+
+## ParallelFor
+```cpp
+#include "moksha/shared/jobs/parallel_for.h"
+
+// Member: void Particles::Move(uint32_t begin, uint32_t end), called once per chunk.
+void Particles::Move(uint32_t begin, uint32_t end) {
+    for (uint32_t i = begin; i < end; ++i) {
+        position[i] += velocity[i] * dt;
+    }
+}
+
+particles.dt = dt;
+ME::Jobs::ParallelFor(*engine->jobs, particles.count, 256,
+                      ME::Jobs::MakeRangeJob<Particles, &Particles::Move>(&particles));  // all done on return
+```
+A free `RangeFn` works too: `ParallelFor(*engine->jobs, count, 256, &MoveFn, &particles)`.
+`256` is the smallest chunk worth a job; small ranges run as one chunk on the caller. Each index must only write
+its own data, and the result must not depend on which chunk runs first. To combine results (a sum, a `FP_24_8`
+total), write them per index, then add them up in index order after `ParallelFor` returns.
 
 ## Collision
 ```cpp

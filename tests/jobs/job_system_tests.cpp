@@ -122,3 +122,39 @@ TEST(JobSystem, WaitOnUnusedCounterReturns) {
     EXPECT(counter.pending.load() == 0);
     jobs.End();
 }
+
+namespace {
+
+class MemberJobTarget {
+   public:
+    int calls = 0;
+
+    void Run() {
+        ++calls;
+    }
+};
+
+}  // namespace
+
+TEST(JobSystem, MakeJobRunsMemberOnItsObject) {
+    ME::Jobs::JobSystem jobs;
+    jobs.Init(0, 64);
+    ME::Jobs::JobCounter counter;
+    MemberJobTarget first;
+    MemberJobTarget second;
+
+    EXPECT(jobs.Submit(ME::Jobs::MakeJob<MemberJobTarget, &MemberJobTarget::Run>(&second), &counter));
+    jobs.Wait(counter);
+
+    EXPECT(first.calls == 0);
+    EXPECT(second.calls == 1);
+    jobs.End();
+}
+
+TEST(JobSystem, EmptyJobFails) {
+    ME::Jobs::JobSystem jobs;
+    jobs.Init(0, 64);
+
+    EXPECT(!jobs.Submit(ME::Jobs::Job{}, nullptr));
+    jobs.End();
+}
