@@ -49,6 +49,11 @@ bool JobSystem::Submit(JobFn fn, void* context, JobCounter* counter) {
     return true;
 }
 
+bool JobSystem::SubmitBackground(JobFn fn, void* context, JobCounter* counter) {
+    // Inline mode: same as Submit. Worker mode will queue it on the background queue.
+    return Submit(fn, context, counter);
+}
+
 void JobSystem::Wait(JobCounter& counter) {
     // Inline mode: Submit has already run every job, so the counter is 0 here.
     // Worker mode will run queued jobs on the caller until the counter reaches 0.

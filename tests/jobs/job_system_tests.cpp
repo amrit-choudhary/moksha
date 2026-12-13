@@ -158,3 +158,100 @@ TEST(JobSystem, EmptyJobFails) {
     EXPECT(!jobs.Submit(ME::Jobs::Job{}, nullptr));
     jobs.End();
 }
+
+namespace {
+
+class DoneRecorder {
+   public:
+    ME::Jobs::JobCounter* counter = nullptr;
+    bool doneSeenInside = true;  // IsDone() as seen from inside the job.
+};
+
+void RecordDoneJob(void* context) {
+    DoneRecorder* recorder = static_cast<DoneRecorder*>(context);
+    recorder->doneSeenInside = recorder->counter->IsDone();
+}
+
+// Fire-and-forget payload: the job deletes it and reports through a pointer that outlives it.
+class OwnedPayload {
+   public:
+    int* deletedCount = nullptr;
+};
+
+void DeletePayloadJob(void* context) {
+    OwnedPayload* payload = static_cast<OwnedPayload*>(context);
+    ++*payload->deletedCount;
+    delete payload;
+}
+
+}  // namespace
+
+TEST(JobSystem, BackgroundJobRunsOnceWithItsContext) {
+    ME::Jobs::JobSystem jobs;
+    jobs.Init(0, 64);
+    ME::Jobs::JobCounter counter;
+    Recorder recorder;
+    recorder.counter = &counter;
+
+    EXPECT(jobs.SubmitBackground(&RecordJob, &recorder, &counter));
+    EXPECT(recorder.calls == 1);
+    EXPECT(recorder.pendingSeen == 1);
+    EXPECT(counter.pending.load() == 0);
+    jobs.End();
+}
+
+TEST(JobSystem, IsDoneTracksBackgroundJob) {
+    ME::Jobs::JobSystem jobs;
+    jobs.Init(0, 64);
+    ME::Jobs::JobCounter counter;
+    DoneRecorder recorder;
+    recorder.counter = &counter;
+
+    EXPECT(counter.IsDone());
+    EXPECT(jobs.SubmitBackground(&RecordDoneJob, &recorder, &counter));
+    EXPECT(!recorder.doneSeenInside);
+    EXPECT(counter.IsDone());
+    jobs.End();
+}
+
+TEST(JobSystem, FireAndForgetJobFreesItsContext) {
+    ME::Jobs::JobSystem jobs;
+    jobs.Init(0, 64);
+    int deletedCount = 0;
+    OwnedPayload* payload = new OwnedPayload();
+    payload->deletedCount = &deletedCount;
+
+    EXPECT(jobs.SubmitBackground(&DeletePayloadJob, payload, nullptr));
+    EXPECT(deletedCount == 1);
+    jobs.End();
+}
+
+TEST(JobSystem, MakeJobRunsInBackground) {
+    ME::Jobs::JobSystem jobs;
+    jobs.Init(0, 64);
+    ME::Jobs::JobCounter counter;
+    MemberJobTarget target;
+
+    EXPECT(jobs.SubmitBackground(ME::Jobs::MakeJob<MemberJobTarget, &MemberJobTarget::Run>(&target), &counter));
+    EXPECT(counter.IsDone());
+    EXPECT(target.calls == 1);
+    jobs.End();
+}
+
+TEST(JobSystem, BackgroundNullJobFails) {
+    ME::Jobs::JobSystem jobs;
+    jobs.Init(0, 64);
+    ME::Jobs::JobCounter counter;
+
+    EXPECT(!jobs.SubmitBackground(nullptr, nullptr, &counter));
+    EXPECT(!jobs.SubmitBackground(ME::Jobs::Job{}, &counter));
+    EXPECT(counter.IsDone());
+    jobs.End();
+}
+
+TEST(JobSystem, BackgroundBeforeInitFails) {
+    ME::Jobs::JobSystem jobs;
+    int value = 0;
+    EXPECT(!jobs.SubmitBackground(&AddOneJob, &value, nullptr));
+    EXPECT(value == 0);
+}

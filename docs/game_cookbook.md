@@ -347,6 +347,32 @@ A free `RangeFn` works too: `ParallelFor(*engine->jobs, count, 256, &MoveFn, &pa
 its own data, and the result must not depend on which chunk runs first. To combine results (a sum, a `FP_24_8`
 total), write them per index, then add them up in index order after `ParallelFor` returns.
 
+## Background jobs
+Long work that may span frames: submit it, keep ticking, poll `IsDone()`. Never `Wait` on it in a frame.
+```cpp
+// Loading screen: the game owns the counter and the job's data until IsDone().
+engine->jobs->SubmitBackground(ME::Jobs::MakeJob<LevelLoader, &LevelLoader::Build>(&loader), &loadCounter);
+// Each frame:
+if (loadCounter.IsDone()) {
+    ShowLevel();
+}
+
+// Save: serialize in the job (no Vfs there), write on the main thread once done.
+engine->jobs->SubmitBackground(ME::Jobs::MakeJob<SaveTask, &SaveTask::Serialize>(&saveTask), &saveCounter);
+if (saveCounter.IsDone()) {
+    ME::Vfs::WriteBytes(ME::FileRoot::UserData, "save.bin", saveTask.bytes, saveTask.size);
+}
+
+// Fire and forget (null counter): the job owns its context and frees it.
+OldLevel* old = currentLevel;
+if (!engine->jobs->SubmitBackground(&FreeLevelJob, old, nullptr)) {
+    delete old;  // refused: the job never ran, the caller still owns it
+}
+```
+Rules: a counter and the data a job uses must outlive it; the game's `End()` waits on its counters (`Wait`) so
+nothing runs after the objects are gone; jobs never call `Vfs`. With 0 workers (web) a background job runs inline
+in `SubmitBackground`, so split very long work into pieces across frames there.
+
 ## Collision
 ```cpp
 // Scene: fill dynamicColliders / staticColliders (capacity in engine_limits.h).

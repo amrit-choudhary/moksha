@@ -42,6 +42,11 @@ Job MakeJob(T* object) {
 class JobCounter {
    public:
     std::atomic<uint32_t> pending{0};
+
+    // True once every job submitted with this counter has finished. Never waits; poll it each frame.
+    bool IsDone() const {
+        return pending.load(std::memory_order_acquire) == 0;
+    }
 };
 
 class JobSystem {
@@ -64,6 +69,16 @@ class JobSystem {
     // Same as Submit(job.fn, job.context, counter); for jobs made with MakeJob.
     bool Submit(const Job& job, JobCounter* counter) {
         return Submit(job.fn, job.context, counter);
+    }
+
+    // Runs fn(context) as long work that may span frames; poll counter->IsDone(). With 0 workers it runs inline.
+    // Null counter = fire and forget: the job frees its own context. Returns false (nothing runs, caller keeps
+    // ownership of context) if fn is null or the system is not initialized.
+    bool SubmitBackground(JobFn fn, void* context, JobCounter* counter);
+
+    // Same as SubmitBackground(job.fn, job.context, counter); for jobs made with MakeJob.
+    bool SubmitBackground(const Job& job, JobCounter* counter) {
+        return SubmitBackground(job.fn, job.context, counter);
     }
 
     // Returns once counter reaches 0. The caller runs queued jobs while waiting, so it never idles on work.

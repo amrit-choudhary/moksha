@@ -3,8 +3,11 @@
 Goal: let engine systems and games split CPU work across cores: a **job system** (submit small tasks, wait on a
 counter) and **`ParallelFor`** (split an index range into chunks, built on the job system).
 
-**Status:** steps 1, 2, 3, 3b and the client/server hook-up of step 5 are done. `JobSystem` and `ParallelFor` work with
-0 workers only (everything runs inline on the caller). **Next: step 4** (worker threads).
+**Status (2026-12-14):** steps 1, 2, 3, 3b, 4a and the client/server hook-up of step 5 are done. `JobSystem`
+(`Submit`, `SubmitBackground`, `Wait`, `JobCounter::IsDone`) and `ParallelFor` work with 0 workers only (everything
+runs inline on the caller). 4a is written but not yet built/tested or committed by the user.
+**Next: plan 4b** (workers for frame jobs) with the user before any code: settle its open points one by one
+(queue-full behavior, whether `Wait` spins before sleeping, how tests run with N workers), write them into 4b, then code.
 
 ## Where it lives
 - `moksha/shared/jobs/`, namespace `ME::Jobs`, in `Moksha_Shared`, so clients, servers and tools can all use it.
@@ -80,10 +83,36 @@ Each step builds and runs on its own; stop after each one.
    - `ParallelFor`'s internal per-chunk class is renamed `ChunkJob`, so `RangeJob` is free for the public type.
    - Tests: a member job runs on the right object; a member range job visits every index once.
    - Docs: cookbook Jobs and ParallelFor recipes use the member form (`MakeJob<GameMain, &GameMain::BuildPaths>(this)`).
-4. **Worker threads**: `std::thread` workers, mutex + condition variable around the ring buffer, atomic counters,
-   `Wait` helps run jobs. Link `Threads::Threads` on Linux/Android in `moksha/shared/CMakeLists.txt`; on `ME_WEB`
-   force 0 workers. Same tests, run with 0 and N workers. Check on the Raspberry Pi (4 cores, Linux ARM64) and
-   with a ThreadSanitizer build where the toolchain has one.
+4. **Worker threads** (draft split, 2026-12-14; to review). Apps keep passing 0 workers until 4d, so 4a-4c change
+   nothing in running games.
+   - **4a. Background API, inline** (done 2026-12-14). No threads.
+     - `SubmitBackground(fn, context, counter)` and `SubmitBackground(const Job&, counter)`; with 0 workers they run
+       inline exactly like `Submit`. Same errors: null `fn` or no `Init` → false, nothing runs.
+     - `bool JobCounter::IsDone() const` (`pending == 0`, never waits). A method on the counter, since polling needs
+       only the counter; `Wait` stays on `JobSystem` because it helps run jobs.
+     - Fire and forget (`counter` null): the job owns its context and frees it. If `SubmitBackground` returns false
+       the job never ran, so the **caller keeps ownership** and frees the context itself.
+     - Tests (`job_system_tests.cpp`): runs once with its context, counter back to 0; `IsDone` true when unused,
+       false inside the job, true after; fire-and-forget job deletes its heap context; `MakeJob` form; null `fn` and
+       no `Init` return false.
+     - Docs: cookbook "Background jobs" (polled loading screen; save = serialize in job, `Vfs` write on main thread
+       once `IsDone`; fire-and-forget freeing old level data; rules: counter outlives job, game `End()` waits,
+       split long work on the web), `game_guide.md` `jobs` line, `moksha/shared/CLAUDE.md`, mark 4a done.
+   - **4b. Workers for frame jobs** (next; draft, not yet discussed): `std::thread` workers, one `std::mutex` + `std::condition_variable`, a
+     fixed-capacity ring of `{Job, JobCounter*}` sized by `queueCapacity` (allocated in `Init`). `Submit` queues;
+     `Wait` runs queued frame jobs, then sleeps on the condition variable until its counter is 0; `End` drains the
+     queue, then stops and joins the workers. No-nesting check: refuse calls from a worker thread id. Link
+     `Threads::Threads`; `ME_WEB` forces 0 workers. Tests run with 0 and N workers.
+   - **4c. Background queue:** a second ring; workers take frame jobs first, background jobs only when the frame
+     queue is empty and fewer than `backgroundWorkers` are already on one. `Wait` never runs a background job.
+     `Init(workers, backgroundWorkers, queueCapacity)`. `End` drains both queues.
+   - **4d. Config hook-up:** `AppConfig::jobWorkers` / `backgroundJobWorkers`, `[jobs] workers= backgroundWorkers=`,
+     command line, `ServerApp` reads `[jobs]`. Default worker count, cap and per-platform rules decided here.
+     First step where games actually run in parallel. Docs: guide settings line, cookbook, CLAUDE.md files.
+   - **4e. Verification:** a stress test (many tiny jobs, repeated `ParallelFor`); Raspberry Pi (Linux ARM64),
+     an Android device, and a ThreadSanitizer build (clang/gcc `-fsanitize=thread`; MSVC has none).
+   - Open (to settle per sub-step): what `Submit` does when the queue is full; whether `Wait` spins briefly before
+     sleeping; default worker count and cap; workers in the headless client.
 5. **Hook-up**: done early (2026-11-20): `ClientApp` (`Engine::jobs`) and `ServerApp` (`GetJobs()`) each own a
    `JobSystem` (0 workers, `Constants::MaxQueuedJobCount`); guide and cookbook updated. Left: worker count from `AppConfig`
    (`settings.ini` `[jobs] workers=`, default `hardware_concurrency() - 1`, capped, 0 on web). Update
@@ -92,7 +121,7 @@ Each step builds and runs on its own; stop after each one.
 
 ## Background jobs (part of step 4; decided 2026-12-06)
 Long work that spans frames (map generation, saving, loading), kept apart from per-frame jobs.
-- `SubmitBackground(fn, context, counter)` and `IsDone(const JobCounter&)` (reads the counter, never waits).
+- `SubmitBackground(fn, context, counter)` and `JobCounter::IsDone()` (reads the counter, never waits).
   - **Fire and forget:** `counter` = null. The job owns its context and frees it itself; the engine never does.
   - **Checked:** a counter that outlives the job (a member), polled with `IsDone` every frame or now and then
     (loading screen). `Wait` on it still works when the result is needed now.
