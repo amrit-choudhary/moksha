@@ -323,9 +323,23 @@ engine->jobs->Wait(counter);  // every job is done after this
 static void BuildPath(void* context) { static_cast<Enemy*>(context)->RebuildPath(); }
 engine->jobs->Submit(&BuildPath, &enemies[0], &counter);
 ```
-Jobs run inline on the caller for now; once worker threads exist they run in parallel, so a job must only
-touch its own object (or data nothing else writes until `Wait` returns). Only the main thread submits and waits:
-a job never submits other jobs.
+Jobs run in parallel on worker threads, so a job must only touch its own object (or data nothing else writes
+until `Wait` returns). Only the main thread submits and waits: a job never submits other jobs. With 0 workers
+(headless and web by default) every job runs inline in `Submit`.
+
+Thread counts, later layers winning (`workers`: `auto` = cores - 1, at most 8, 3 on phones):
+```cpp
+// CreateGame: the game's own defaults.
+config.jobWorkers = 2;            // -1 = auto
+config.backgroundJobWorkers = 1;  // threads for SubmitBackground
+```
+```ini
+; resources/config/settings.ini (servers read the same section; they default to workers=0)
+[jobs]
+workers=auto
+backgroundWorkers=1
+```
+Command line: `--workers=0` (handy to rule out a race: everything runs inline) and `--backgroundWorkers=1`.
 
 ## ParallelFor
 ```cpp

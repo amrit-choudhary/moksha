@@ -5,6 +5,7 @@
 
 #include "moksha/logging/logging.h"
 #include "moksha/shared/file_io/ini/ini_parser.h"
+#include "moksha/shared/jobs/job_config.h"
 #include "moksha/shared/misc/utils.h"
 #include "moksha/shared/net/networking.h"
 #include "moksha/shared/platform/exe_path.h"
@@ -35,16 +36,27 @@ bool ME::ServerApp::Init(int argc, char** argv, IGameServerListener& inListener)
     timers.Init(timeConfig.fixedStepFPS);
     timersStarted = true;
 
-    // Default settings = no threads, every job inline; thread counts come from settings.ini in step 4d.
-    if (!jobs.Init(Jobs::JobSystemSettings{})) {
-        return false;
-    }
-    jobsStarted = true;
-
     INIMap iniMap = INIParser::Load();
     const std::string portStr = iniMap["settings"]["port"];
     const uint16_t port =
         portStr.empty() ? DEFAULT_GAME_SERVER_PORT : static_cast<uint16_t>(std::atoi(portStr.c_str()));
+
+    // [jobs]: servers may share a host, so frame workers default to 0 (all inline); background jobs get a thread.
+    int32_t jobWorkers = 0;
+    uint32_t backgroundJobWorkers = 1;
+    const std::string workersStr = iniMap["jobs"]["workers"];
+    if (!workersStr.empty() && !Jobs::ParseJobWorkerCount(workersStr, jobWorkers)) {
+        LogWarning("settings.ini: ignoring [jobs] workers=", workersStr);
+    }
+    const std::string backgroundStr = iniMap["jobs"]["backgroundWorkers"];
+    if (!backgroundStr.empty() && !Jobs::ParseBackgroundJobWorkerCount(backgroundStr, backgroundJobWorkers)) {
+        LogWarning("settings.ini: ignoring [jobs] backgroundWorkers=", backgroundStr);
+    }
+    if (!jobs.Init(Jobs::MakeJobSystemSettings(jobWorkers, backgroundJobWorkers))) {
+        return false;
+    }
+    jobsStarted = true;
+    LogInfo("Jobs: ", jobs.GetWorkerCount(), " workers, ", jobs.GetBackgroundWorkerCount(), " background workers.");
 
     // Once per process, before any socket is created.
     if (!Net::InitNetworking()) {

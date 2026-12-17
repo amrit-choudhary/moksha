@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "moksha/logging/logging.h"
+#include "moksha/shared/jobs/job_config.h"
 
 namespace {
 
@@ -81,7 +82,7 @@ const char* ME::AppArgs::GetValue(const char* name) const {
 }
 
 void ME::AppConfig::ApplySettings(const INIMap& settings) {
-    constexpr const char* sections[] = {"window", "time", "net", "debug", "ui"};
+    constexpr const char* sections[] = {"window", "time", "net", "debug", "ui", "jobs"};
     for (const char* sectionName : sections) {
         const auto section = settings.find(sectionName);
         if (section == settings.end()) {
@@ -133,5 +134,7 @@ bool ME::AppConfig::ApplyValue(const std::string& key, const std::string& value)
     if (key == "safeAreaBottom") return ParseNonNegativeFloat(value, safeAreaBottom);
     if (key == "safeAreaLeft") return ParseNonNegativeFloat(value, safeAreaLeft);
     if (key == "safeAreaRight") return ParseNonNegativeFloat(value, safeAreaRight);
+    if (key == "workers") return Jobs::ParseJobWorkerCount(value, jobWorkers);
+    if (key == "backgroundWorkers") return Jobs::ParseBackgroundJobWorkerCount(value, backgroundJobWorkers);
     return false;
 }

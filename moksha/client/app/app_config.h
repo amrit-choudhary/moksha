@@ -63,6 +63,15 @@ class AppConfig {
     bool debugOverlay = true;
 #endif
 
+    // Job threads. jobWorkers -1 = auto (from the core count; see shared/jobs/job_config.h). Headless clients default
+    // to 0 frame workers, since they often run many per machine; background jobs get their own threads.
+#if defined(ME_HEADLESS)
+    int32_t jobWorkers = 0;
+#else
+    int32_t jobWorkers = -1;
+#endif
+    uint32_t backgroundJobWorkers = 1;
+
     // UI safe area: insets from each window edge, in window units, that the UI (game and debug overlay) lays out
     // inside; for notches, rounded corners and home indicators. Set per platform build in settings.ini.
     float safeAreaTop = 0.0f;
@@ -71,8 +80,8 @@ class AppConfig {
     float safeAreaRight = 0.0f;
 
     // Applies [window] (title, width, height, vsync, fullscreen), [time] (fixedStepFPS), [net] (serverIP, serverPort,
-    // contentServerIP, contentServerPort), [debug] (debugOverlay) and [ui] (safeAreaTop, safeAreaBottom,
-    // safeAreaLeft, safeAreaRight). Missing keys keep their current value.
+    // contentServerIP, contentServerPort), [debug] (debugOverlay), [ui] (safeAreaTop, safeAreaBottom, safeAreaLeft,
+    // safeAreaRight) and [jobs] (workers: auto or a count, backgroundWorkers). Missing keys keep their current value.
     void ApplySettings(const INIMap& settings);
 
     // Applies "--key=value" arguments, using the same key names as ApplySettings.

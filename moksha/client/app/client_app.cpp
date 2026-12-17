@@ -7,6 +7,7 @@
 
 #include "moksha/logging/logging.h"
 #include "moksha/shared/file_io/ini/ini_parser.h"
+#include "moksha/shared/jobs/job_config.h"
 #include "moksha/shared/net/networking.h"
 
 ME::ClientApp::ClientApp() {}
@@ -93,8 +94,9 @@ bool ME::ClientApp::Init() {
     networkingStarted = ME::Net::InitNetworking();
     gameClient.Init(config.serverIP.c_str(), config.serverPort);
     physicsSystem.Init();
-    // Default settings = no threads, every job inline; thread counts come from the config in step 4d.
-    jobSystem.Init(ME::Jobs::JobSystemSettings{});
+    jobSystem.Init(ME::Jobs::MakeJobSystemSettings(config.jobWorkers, config.backgroundJobWorkers));
+    ME::LogInfo("Jobs: ", jobSystem.GetWorkerCount(), " workers, ", jobSystem.GetBackgroundWorkerCount(),
+                " background workers.");
     animationSystem.Init();
     audioSystem.Init();
     // Before game->Init, so the game can schedule timers from Init/Start.

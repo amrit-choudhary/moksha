@@ -76,6 +76,8 @@ constexpr uint32_t MaxParallelForChunkCount = 64;     // chunks one ParallelFor 
 constexpr uint32_t MaxJobWorkerCount = 16;            // frame worker threads per JobSystem
 constexpr uint32_t MaxBackgroundJobWorkerCount = 4;   // background threads per JobSystem
 constexpr uint32_t MaxQueuedBackgroundJobCount = 64;  // background jobs waiting at once, per JobSystem
+constexpr uint32_t MaxAutoJobWorkerCount = 8;         // frame workers "auto" picks, at most
+constexpr uint32_t MaxAutoMobileJobWorkerCount = 3;   // frame workers "auto" picks on iOS and Android, at most
 
 // Server constants
 constexpr size_t MaxServerClients = 255;  // connected clients per GameServer; client IDs are one byte

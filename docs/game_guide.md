@@ -50,7 +50,7 @@ browser after each write, per site address; a tab killed right after a write can
 
 ## What `ME::Engine` gives you (`moksha/client/app/engine.h`)
 `time` (frame clock), `timers` (delayed/repeating `Delegate` calls), `input` (keys, mouse, scroll wheel), `physics` (AABB
-collision reports), `jobs` (job system: `Submit`/`Wait` for frame work, `SubmitBackground` + `JobCounter::IsDone()` for work that spans frames, `ME::Jobs::ParallelFor` on top; runs every job inline for now), `animation`, `audio`, `ui`, `gameClient` (UDP to a game server), `contentClient` (DLC
+collision reports), `jobs` (job system: `Submit`/`Wait` for frame work, `SubmitBackground` + `JobCounter::IsDone()` for work that spans frames, `ME::Jobs::ParallelFor` on top; worker threads from `[jobs]`, see Traps), `animation`, `audio`, `ui`, `gameClient` (UDP to a game server), `contentClient` (DLC
 sync), `config` (final settings), `window` (actual size), `Quit()`, `IsHeadless()`. Keep the pointer the
 base class stores in `engine`; never put engine systems in globals.
 
@@ -91,6 +91,11 @@ base class stores in `engine`; never put engine systems in globals.
 - **Textures are cooked**: list `textures/x.png` in `res_list.json`, load `textures/x.dds` in code. Other
   files go under `copy`. A file missing from the list doesn't exist at runtime.
 - `GetKeyDown` = held; `GetKeyPressed` = went down this frame.
+- **Jobs run on other threads.** Frame workers default to auto (cores - 1, at most 8; 3 on phones; 0 in headless
+  builds and on web), background workers to 1; set `[jobs] workers=` (`auto` or 0-16) and `backgroundWorkers=` (0-4)
+  in settings.ini, `--workers=`/`--backgroundWorkers=`, or `config.jobWorkers`/`backgroundJobWorkers` in `CreateGame`.
+  A job may only touch its own data; nothing else reads or writes it until `Wait` returns or `IsDone()` is true.
+  Jobs never call engine systems, `Vfs` or `Submit`. `workers=0` runs everything inline: use it to rule out a race.
 
 ## Where to look next
 - [game_cookbook.md](game_cookbook.md): minimal game plus copyable snippets per system.

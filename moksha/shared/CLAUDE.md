@@ -47,7 +47,10 @@ In progress: `JobSystem` (`Init(JobSystemSettings)`, `JobFn` + context, `JobCoun
 - `SubmitBackground`: long jobs polled across frames, run by dedicated background threads (at most
   `MaxBackgroundJobWorkerCount`), never by `Wait`; a full queue refuses (false, caller keeps the context).
 - One mutex, a fixed ring per pool. Only the thread that called `Init` may submit or wait (others are refused).
-  Web always runs without threads; the apps pass default settings (no threads) until step 4d.
+  Web always runs without threads.
+- `job_config.h`: config to settings, shared by the client and server apps. `GetAutoWorkerCount` (cores - 1, at most
+  `MaxAutoJobWorkerCount`, `MaxAutoMobileJobWorkerCount` on iOS/Android, 0 on web), `ParseJobWorkerCount` (`auto`),
+  `ParseBackgroundJobWorkerCount`, `MakeJobSystemSettings` (resolves auto, clamps to the caps).
 `ParallelFor` (`RangeFn` per chunk, at most workers + 1 chunks, caller runs chunk 0; `GetChunkCount` / `GetChunkRange`).
 Members via `MakeJob<T, &T::Method>` / `MakeRangeJob<T, &T::Method>` (compile-time thunks, as `Delegate::Make`).
 No nested jobs: only the main thread submits and waits.

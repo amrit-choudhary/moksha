@@ -8,8 +8,8 @@ Project rules: [root CLAUDE.md](../../CLAUDE.md); wire format: [shared/CLAUDE.md
   `int main(int argc, char** argv) { MyListener l; ME::ServerApp app; return app.Run(argc, argv, l); }`.
   Build it with `moksha_add_server(<target> SOURCES … [RES_LIST …] [LIBRARIES …])`.
 - `ServerApp` (`server_app.*`): exe paths, `settings.ini` (`[settings] port`, default
-  `DEFAULT_GAME_SERVER_PORT` 9310), networking, time and timers at 60 Hz, a `Jobs::JobSystem` (`GetJobs`; 0 workers,
-  jobs run inline for now), the `GameServer`.
+  `DEFAULT_GAME_SERVER_PORT` 9310), networking, time and timers at 60 Hz, a `Jobs::JobSystem` (`GetJobs`; `[jobs] workers`
+  default 0, so frame jobs run inline, and `backgroundWorkers` default 1), the `GameServer`.
   `Init` / `Tick` / `Shutdown`, driven by `Run` with `Time::WaitForNextFixedStep` between ticks.
   `RequestQuit` ends the loop. Timers tick first in each fixed step, then the server.
 - `GameServer` (`game_server.*`): one non-blocking UDP socket; up to 256 datagrams per tick. Handles the

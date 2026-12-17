@@ -75,7 +75,9 @@ Client engine (`Moksha_Client`, `Moksha_ClientHeadless`). Project rules: [root C
 - Config layering (`app/app_config.*`, later wins): engine defaults → `CreateGame` → `resources/config/settings.ini`
   (`[window] title width height vsync fullscreen`, `[time] fixedStepFPS`, `[net] serverIP serverPort
   contentServerIP contentServerPort`, `[debug] debugOverlay`, `[ui] safeAreaTop safeAreaBottom safeAreaLeft safeAreaRight`, copied into `WindowState` for the
-  UI layout) → command line `--key=value` with the same keys. Window size is a request.
+  UI layout, `[jobs] workers backgroundWorkers`) → command line `--key=value` with the same keys. Window size is a
+  request. Job threads: `jobWorkers` (-1 = auto; 0 in the headless client) and `backgroundJobWorkers` (1), turned into
+  `JobSystemSettings` by `Jobs::MakeJobSystemSettings`; `ClientApp` logs the resulting counts.
 - `app/engine.h` (`Engine`): what the game gets in `Game::Init(Engine&)` — `time`, `timers`, `input`,
   `physics`, `jobs`, `animation`, `audio`, `ui`, `gameClient`, `contentClient`, `config`, `window`, plus `Quit()` and
   `IsHeadless()`. Passed in, never global.

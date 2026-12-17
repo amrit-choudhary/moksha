@@ -3,11 +3,11 @@
 Goal: let engine systems and games split CPU work across cores: a **job system** (submit small tasks, wait on a
 counter) and **`ParallelFor`** (split an index range into chunks, built on the job system).
 
-**Status (2026-12-17):** steps 1, 2, 3, 3b, 4a, 4b, 4c and the client/server hook-up of step 5 are done. `JobSystem`
+**Status (2026-12-17):** steps 1, 2, 3, 3b, 4a, 4b, 4c, 4d and the client/server hook-up of step 5 are done. `JobSystem`
 (`Submit`, `SubmitBackground`, `Wait`, `JobCounter::IsDone`, frame workers, background threads) and `ParallelFor`
-work. 4b passed all tests; 4b and 4c are not committed yet, and 4c is not yet built/tested. The apps still pass
-default settings (no threads), so games run everything inline. **Next: plan 4d** (config hook-up) with the user before
-any code: default worker counts, per-platform caps, workers in the headless client.
+work; 4b-4d pass all tests (commit pending). From 4d games really run jobs in parallel (windowed client: auto
+workers). 4e's code (stress tests, web settings fix) passes all tests on
+Windows. **Next: the user runs the 4e device checklist** (see step 4e); then step 6 (first engine user).
 
 ## Where it lives
 - `moksha/shared/jobs/`, namespace `ME::Jobs`, in `Moksha_Shared`, so clients, servers and tools can all use it.
@@ -110,7 +110,7 @@ Each step builds and runs on its own; stop after each one.
      - **Queue full:** `Submit` runs the job inline on the caller and returns true. false stays for real errors
        (null `fn`, no `Init`, wrong thread), so callers never need a fallback branch.
      - `Wait(counter)`: while the counter is not 0, pop and run queued jobs on the caller; when the queue is empty,
-       sleep on "job finished" until the counter is 0. **No spin** before sleeping; revisit in 4e if latency shows.
+       sleep on "job finished" until the counter is 0. **No spin** before sleeping; revisit with a real workload (step 6).
      - `End()`: sets a stop flag, wakes all workers; they empty the queue, then exit; joined.
      - **No-nesting check: owner thread id.** `Init` stores `std::this_thread::get_id()`; `Submit`,
        `SubmitBackground`, `Wait` and `End` from any other thread log an error and refuse (one compare; also catches
@@ -148,16 +148,54 @@ Each step builds and runs on its own; stop after each one.
        thread; caps and zero capacity fail. Thread-dependent tests skipped on web.
      - Docs: header comments, cookbook "Background jobs" (full queue → false, retry; "no background threads, always
        on web" runs inline), `moksha/shared/CLAUDE.md`. Guide `jobs` line unchanged until 4d.
-   - **4d. Config hook-up:** `AppConfig::jobWorkers` / `backgroundJobWorkers`, `[jobs] workers= backgroundWorkers=`,
-     command line, `ServerApp` reads `[jobs]`. Default worker count, cap and per-platform rules decided here.
-     First step where games actually run in parallel. Docs: guide settings line, cookbook, CLAUDE.md files.
-   - **4e. Verification:** a stress test (many tiny jobs, repeated `ParallelFor`); Raspberry Pi (Linux ARM64),
-     an Android device, and a ThreadSanitizer build (clang/gcc `-fsanitize=thread`; MSVC has none).
-   - Open (to settle in 4d): default worker count and per-platform cap; workers in the headless client.
+   - **4d. Config hook-up** (done 2026-12-17). First step where games actually run in parallel.
+     - `AppConfig::jobWorkers` (`int32_t`, `-1` = auto) and `AppConfig::backgroundJobWorkers` (`uint32_t`, default 1).
+       Windowed client default: auto. **Headless client default: 0** (`#if defined(ME_HEADLESS)` in `app_config.h`,
+       like `debugOverlay`'s `NDEBUG` default): headless clients run many per machine (bots, load tests, the Pi).
+     - Layers as for every `AppConfig` field: engine default, the game's `CreateGame`, `settings.ini`
+       `[jobs] workers= backgroundWorkers=`, then the command line (`--workers=4 --backgroundWorkers=0`).
+       `workers` accepts `auto`, `-1` or 0..`MaxJobWorkerCount`; `backgroundWorkers` 0..`MaxBackgroundJobWorkerCount`.
+       Anything else: the usual "ignoring" warning, value unchanged.
+     - **Auto** (`ME::Jobs::GetAutoWorkerCount()`, new `moksha/shared/jobs/job_config.h/.cpp`, shared by client and
+       server): `std::thread::hardware_concurrency() - 1` (0 when it reports 0 or 1), capped at
+       `Constants::MaxAutoJobWorkerCount` (8; a single locked queue gains little beyond it), and on `ME_IOS` /
+       `ME_ANDROID` at `Constants::MaxAutoMobileJobWorkerCount` (3: big.LITTLE cores, heat, battery). Web: 0.
+       Explicit values still go up to `MaxJobWorkerCount` (16).
+     - The same file holds the shared parsing: `ParseJobWorkerCount(value, outCount)` (accepts `auto`), `ParseBackgroundJobWorkerCount` and
+       `MakeJobSystemSettings(workers, backgroundWorkers)` (resolves auto, clamps to the caps with a warning, keeps default queue capacities).
+     - `ClientApp`: `jobSystem.Init(MakeJobSystemSettings(config.jobWorkers, config.backgroundJobWorkers))`; logs the
+       resulting counts once. **`ServerApp`: reads `[jobs]` from its `settings.ini`; default 0 frame workers,
+       1 background** (servers may share a host). No command line or `CreateGame` layer on the server, like its port.
+     - Tests (`tests/jobs/job_config_tests.cpp`): auto is within [0, cap]; parsing `auto`, `-1`, numbers, out of range
+       and junk; `MakeJobSystemSettings` resolves auto and passes explicit counts through. (`AppConfig` has no tests: the
+       test executable links only `Moksha_Shared`, which is why the parsing lives in the shared helper.)
+     - Docs: `game_guide.md` (`jobs` line loses "inline for now"; `[jobs]` in the settings list; jobs now really run in
+       parallel, so the data rules matter), `game_cookbook.md` (Jobs/ParallelFor text; a `settings.ini [jobs]` example,
+       `CreateGame` override), `moksha/client/CLAUDE.md`, `moksha/server/CLAUDE.md`, `moksha/shared/CLAUDE.md`.
+   - **4e. Verification** (code written 2026-12-17; checklist open). ThreadSanitizer is left out for now (see Later).
+     - Fix: on web `MakeJobSystemSettings` returns 0 and 0 without a warning, so the default
+       `backgroundJobWorkers = 1` does not make `Init` log "no threads on web" on every start. `Init` keeps that
+       warning for explicit thread counts. Test: on web both counts are 0.
+     - **Stress tests in the normal suite** (`tests/jobs/job_stress_tests.cpp`), sized to run well under a second in
+       Debug so every run on every machine repeats them (races show up through repetition):
+       - Many tiny jobs: rounds of ~1000 jobs, 8 workers + 2 background, frame queue capacity 16 (wraps the ring
+         and takes the full → inline path), a fresh counter per round, totals checked.
+       - Repeated `ParallelFor` (minChunk 1, so the most chunks) with per-index visit counts: each index once.
+       - Init/End churn: repeated Init (4 workers, 1 background), a few jobs, End; totals checked.
+       - Mixed frame + background jobs on one counter while `Wait` helps.
+       On web they run inline (no threads) and still pass.
+     - **No timings** in tests (Debug and shared machines make them noise); the `Wait` spin question waits for a
+       real workload in step 6.
+     - **Device checklist** (the user runs it; record date and result here):
+       - [ ] Windows: tests run ~10 times in a row. (2026-12-17: full suite passes, stress tests included.)
+       - [ ] Mac: tests several times; a sample with workers on.
+       - [ ] Raspberry Pi (Linux ARM64, gcc): tests and the server build and run.
+       - [ ] Android: a windowed sample logs `Jobs: 3 workers, 1 background workers` and runs normally.
+       - [ ] iOS: same log line (3 workers) and runs normally.
+       - [ ] Web: tests pass in node; a sample starts with no job warning.
+     - Docs: mark 4e done in this file once the checklist is filled.
 5. **Hook-up**: done early (2026-11-20): `ClientApp` (`Engine::jobs`) and `ServerApp` (`GetJobs()`) each own a
-   `JobSystem` (0 workers, `Constants::MaxQueuedJobCount`); guide and cookbook updated. Left: worker count from `AppConfig`
-   (`settings.ini` `[jobs] workers=`, default `hardware_concurrency() - 1`, capped, 0 on web). Update
-   `game_guide.md`, `game_cookbook.md` (a `ParallelFor` recipe) and `moksha/shared/CLAUDE.md`.
+   `JobSystem` (default settings: no threads); guide and cookbook updated. Worker counts from the config: step 4d.
 6. **First engine user** (optional): pick one system whose loop is independent per element and measure it.
 
 ## Background jobs (part of step 4; decided 2026-12-06)
@@ -185,12 +223,16 @@ Long work that spans frames (map generation, saving, loading), kept apart from p
 - Thread names in debuggers/profilers (`shared/platform/`).
 - `Vfs` safe off the main thread, so a fire-and-forget job can write a save itself.
 - A pthreads web build (`-pthread`, cross-origin isolation headers in `cmake/web/shell.html.in`).
+- A ThreadSanitizer build (deferred from 4e, 2026-12-17): e.g. a `MOKSHA_SANITIZER` CMake option (none / thread /
+  address / undefined) on `Moksha_Options`; run on the Mac (Apple clang). Raspberry Pi OS's 64-bit kernel likely
+  gives too small an address space for TSan on ARM64; MSVC has no TSan.
+- Whether `Wait` should spin briefly before sleeping: measure on the first real workload (step 6).
 
 ## Open questions
 - ~~Who may submit~~ Decided 2026-12-06: **no nested jobs for now.** Only the thread that owns the `JobSystem` (the
   main thread) calls `Submit`, `SubmitBackground`, `Wait` and `ParallelFor`; a job never does. From 4b the
   `JobSystem` stores its owner's thread id at `Init` and logs an error (and refuses) when any other thread calls
   them, without a global or `thread_local`. Nesting can come later; it needs a worker that waits to help run queued jobs.
-- Should mobile cap workers lower (big.LITTLE cores, battery), e.g. at 3?
+- ~~Should mobile cap workers lower~~ Decided 2026-12-17: auto caps at 3 on iOS and Android (step 4d).
 - Determinism: results from `ParallelFor` must not depend on chunk order; anything reduced across chunks (sums,
   `FP_24_8` physics) needs per-chunk outputs combined in index order. Document this as a rule for game code.
