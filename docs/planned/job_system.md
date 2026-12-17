@@ -5,9 +5,9 @@ counter) and **`ParallelFor`** (split an index range into chunks, built on the j
 
 **Status (2026-12-17):** steps 1, 2, 3, 3b, 4a, 4b, 4c, 4d and the client/server hook-up of step 5 are done. `JobSystem`
 (`Submit`, `SubmitBackground`, `Wait`, `JobCounter::IsDone`, frame workers, background threads) and `ParallelFor`
-work; 4b-4d pass all tests (commit pending). From 4d games really run jobs in parallel (windowed client: auto
+work; 4b and 4c are committed, 4d passes all tests (commit pending). From 4d games really run jobs in parallel (windowed client: auto
 workers). 4e's code (stress tests, web settings fix) passes all tests on
-Windows. **Next: the user runs the 4e device checklist** (see step 4e); then step 6 (first engine user).
+Windows. **Next: the user runs the 4e device checklist** (see step 4e); then step 6 (samples use the job system).
 
 ## Where it lives
 - `moksha/shared/jobs/`, namespace `ME::Jobs`, in `Moksha_Shared`, so clients, servers and tools can all use it.
@@ -110,7 +110,7 @@ Each step builds and runs on its own; stop after each one.
      - **Queue full:** `Submit` runs the job inline on the caller and returns true. false stays for real errors
        (null `fn`, no `Init`, wrong thread), so callers never need a fallback branch.
      - `Wait(counter)`: while the counter is not 0, pop and run queued jobs on the caller; when the queue is empty,
-       sleep on "job finished" until the counter is 0. **No spin** before sleeping; revisit with a real workload (step 6).
+       sleep on "job finished" until the counter is 0. **No spin** before sleeping; revisit with the samples (step 6).
      - `End()`: sets a stop flag, wakes all workers; they empty the queue, then exit; joined.
      - **No-nesting check: owner thread id.** `Init` stores `std::this_thread::get_id()`; `Submit`,
        `SubmitBackground`, `Wait` and `End` from any other thread log an error and refuse (one compare; also catches
@@ -196,7 +196,13 @@ Each step builds and runs on its own; stop after each one.
      - Docs: mark 4e done in this file once the checklist is filled.
 5. **Hook-up**: done early (2026-11-20): `ClientApp` (`Engine::jobs`) and `ServerApp` (`GetJobs()`) each own a
    `JobSystem` (default settings: no threads); guide and cookbook updated. Worker counts from the config: step 4d.
-6. **First engine user** (optional): pick one system whose loop is independent per element and measure it.
+6. **Samples use the job system** (decided 2026-12-17; done in the `moksha_samples` repo, no engine change). The samples
+   are the engine's test harness: they exercise `ParallelFor`, `Submit`/`Wait` and `SubmitBackground` + `IsDone`
+   through the game-facing API only, following `game_guide.md` and the cookbook. Needs the engine with 4d/4e committed
+   and pushed, and the samples' engine pin bumped. Anything awkward found there feeds back into the engine API.
+   Measure there (`--workers=0` vs auto) to settle the `Wait` spin question.
+7. **First engine user** (later, optional): pick one engine system whose loop is independent per element and
+   measure it.
 
 ## Background jobs (part of step 4; decided 2026-12-06)
 Long work that spans frames (map generation, saving, loading), kept apart from per-frame jobs.
@@ -226,7 +232,7 @@ Long work that spans frames (map generation, saving, loading), kept apart from p
 - A ThreadSanitizer build (deferred from 4e, 2026-12-17): e.g. a `MOKSHA_SANITIZER` CMake option (none / thread /
   address / undefined) on `Moksha_Options`; run on the Mac (Apple clang). Raspberry Pi OS's 64-bit kernel likely
   gives too small an address space for TSan on ARM64; MSVC has no TSan.
-- Whether `Wait` should spin briefly before sleeping: measure on the first real workload (step 6).
+- Whether `Wait` should spin briefly before sleeping: measure in the samples (step 6).
 
 ## Open questions
 - ~~Who may submit~~ Decided 2026-12-06: **no nested jobs for now.** Only the thread that owns the `JobSystem` (the
