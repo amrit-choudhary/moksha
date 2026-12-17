@@ -10,6 +10,17 @@
 
 namespace {
 
+// Settings for a test JobSystem: frame workers and queue, optional background workers and queue.
+ME::Jobs::JobSystemSettings MakeSettings(uint32_t workers, uint32_t queueCapacity, uint32_t backgroundWorkers = 0,
+                                         uint32_t backgroundQueueCapacity = 64) {
+    ME::Jobs::JobSystemSettings settings;
+    settings.workerCount = workers;
+    settings.queueCapacity = queueCapacity;
+    settings.backgroundWorkerCount = backgroundWorkers;
+    settings.backgroundQueueCapacity = backgroundQueueCapacity;
+    return settings;
+}
+
 constexpr uint32_t kMaxIndices = 1'000;
 
 // Counts how often each index was visited, and how many chunks ran.
@@ -100,7 +111,7 @@ TEST(ParallelFor, UnevenRangePutsLargerChunksFirst) {
 
 TEST(ParallelFor, VisitsEveryIndexOnce) {
     ME::Jobs::JobSystem jobs;
-    jobs.Init(0, 64);
+    jobs.Init(MakeSettings(0, 64));
     VisitRecorder recorder;
 
     EXPECT(ME::Jobs::ParallelFor(jobs, kMaxIndices, 16, &RecordRange, &recorder));
@@ -111,7 +122,7 @@ TEST(ParallelFor, VisitsEveryIndexOnce) {
 
 TEST(ParallelFor, EmptyRangeCallsNothing) {
     ME::Jobs::JobSystem jobs;
-    jobs.Init(0, 64);
+    jobs.Init(MakeSettings(0, 64));
     VisitRecorder recorder;
 
     EXPECT(ME::Jobs::ParallelFor(jobs, 0, 16, &RecordRange, &recorder));
@@ -121,7 +132,7 @@ TEST(ParallelFor, EmptyRangeCallsNothing) {
 
 TEST(ParallelFor, NullFnFails) {
     ME::Jobs::JobSystem jobs;
-    jobs.Init(0, 64);
+    jobs.Init(MakeSettings(0, 64));
 
     EXPECT(!ME::Jobs::ParallelFor(jobs, 10, 1, nullptr, nullptr));
     jobs.End();
@@ -150,7 +161,7 @@ class MemberRangeTarget {
 
 TEST(ParallelFor, MakeRangeJobVisitsEveryIndexOnce) {
     ME::Jobs::JobSystem jobs;
-    jobs.Init(0, 64);
+    jobs.Init(MakeSettings(0, 64));
     MemberRangeTarget target;
 
     EXPECT(ME::Jobs::ParallelFor(jobs, kMaxIndices, 16,
@@ -161,8 +172,32 @@ TEST(ParallelFor, MakeRangeJobVisitsEveryIndexOnce) {
 
 TEST(ParallelFor, EmptyRangeJobFails) {
     ME::Jobs::JobSystem jobs;
-    jobs.Init(0, 64);
+    jobs.Init(MakeSettings(0, 64));
 
     EXPECT(!ME::Jobs::ParallelFor(jobs, 10, 1, ME::Jobs::RangeJob{}));
+    jobs.End();
+}
+
+namespace {
+
+// Chunks are disjoint, so each index is written by one thread only; no shared counters here.
+void RecordVisitsOnly(void* context, uint32_t begin, uint32_t end) {
+    VisitRecorder* recorder = static_cast<VisitRecorder*>(context);
+    for (uint32_t i = begin; i < end; ++i) {
+        ++recorder->visits[i];
+    }
+}
+
+}  // namespace
+
+TEST(ParallelFor, WithWorkersVisitsEachIndexOnce) {
+    ME::Jobs::JobSystem jobs;
+    jobs.Init(MakeSettings(3, 64));
+
+    for (int round = 0; round < 50; ++round) {
+        VisitRecorder recorder;
+        EXPECT(ME::Jobs::ParallelFor(jobs, kMaxIndices, 10, &RecordVisitsOnly, &recorder));
+        EXPECT(EachVisitedOnce(recorder, kMaxIndices));
+    }
     jobs.End();
 }

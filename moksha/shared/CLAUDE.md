@@ -41,9 +41,14 @@ Project rules: [root CLAUDE.md](../../CLAUDE.md).
 through `ICollisionListener`, which `Game` implements).
 
 ## Jobs (`jobs/`, namespace `ME::Jobs`)
-In progress: `JobSystem` (`JobFn` + context, `JobCounter` with `IsDone()`; `Submit` for frame jobs,
-`SubmitBackground` for work polled across frames; inline mode only, 0 workers) and `ParallelFor`
-(`RangeFn` per chunk, at most workers + 1 chunks, caller runs chunk 0; `GetChunkCount` / `GetChunkRange`).
+In progress: `JobSystem` (`Init(JobSystemSettings)`, `JobFn` + context, `JobCounter` with `IsDone()`).
+- `Submit`: frame jobs, run by frame workers (at most `MaxJobWorkerCount`); a full queue runs the job inline.
+  `Wait` helps run queued frame jobs, then sleeps.
+- `SubmitBackground`: long jobs polled across frames, run by dedicated background threads (at most
+  `MaxBackgroundJobWorkerCount`), never by `Wait`; a full queue refuses (false, caller keeps the context).
+- One mutex, a fixed ring per pool. Only the thread that called `Init` may submit or wait (others are refused).
+  Web always runs without threads; the apps pass default settings (no threads) until step 4d.
+`ParallelFor` (`RangeFn` per chunk, at most workers + 1 chunks, caller runs chunk 0; `GetChunkCount` / `GetChunkRange`).
 Members via `MakeJob<T, &T::Method>` / `MakeRangeJob<T, &T::Method>` (compile-time thunks, as `Delegate::Make`).
 No nested jobs: only the main thread submits and waits.
 Must always work with 0 workers (all inline). Plan and steps:

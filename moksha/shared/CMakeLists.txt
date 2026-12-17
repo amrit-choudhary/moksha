@@ -18,6 +18,12 @@ if(MOKSHA_GRAPHICS_API_DEFINE)
     target_compile_definitions(Moksha_Shared PRIVATE ${MOKSHA_GRAPHICS_API_DEFINE})
 endif()
 
+# Job system worker threads. The web build has no threads: JobSystem runs every job inline there.
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
+    find_package(Threads REQUIRED)
+    target_link_libraries(Moksha_Shared PUBLIC Threads::Threads)
+endif()
+
 if(WIN32)
     # Winsock, used by the sockets. PUBLIC so every program linking shared gets it too.
     target_link_libraries(Moksha_Shared PUBLIC Ws2_32)

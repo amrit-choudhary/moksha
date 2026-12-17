@@ -71,8 +71,11 @@ constexpr size_t MaxLoadedMusicCount = 16;
 constexpr size_t MaxTimerCount = 256;  // simultaneously scheduled timers per TimerManager
 
 // Job constants
-constexpr uint32_t MaxQueuedJobCount = 1'024;      // jobs waiting for a worker at once, per JobSystem
-constexpr uint32_t MaxParallelForChunkCount = 64;  // chunks one ParallelFor splits its range into, at most
+constexpr uint32_t MaxQueuedJobCount = 1'024;         // jobs waiting for a worker at once, per JobSystem
+constexpr uint32_t MaxParallelForChunkCount = 64;     // chunks one ParallelFor splits its range into, at most
+constexpr uint32_t MaxJobWorkerCount = 16;            // frame worker threads per JobSystem
+constexpr uint32_t MaxBackgroundJobWorkerCount = 4;   // background threads per JobSystem
+constexpr uint32_t MaxQueuedBackgroundJobCount = 64;  // background jobs waiting at once, per JobSystem
 
 // Server constants
 constexpr size_t MaxServerClients = 255;  // connected clients per GameServer; client IDs are one byte

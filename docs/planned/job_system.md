@@ -3,11 +3,11 @@
 Goal: let engine systems and games split CPU work across cores: a **job system** (submit small tasks, wait on a
 counter) and **`ParallelFor`** (split an index range into chunks, built on the job system).
 
-**Status (2026-12-14):** steps 1, 2, 3, 3b, 4a and the client/server hook-up of step 5 are done. `JobSystem`
-(`Submit`, `SubmitBackground`, `Wait`, `JobCounter::IsDone`) and `ParallelFor` work with 0 workers only (everything
-runs inline on the caller). 4a is written but not yet built/tested or committed by the user.
-**Next: plan 4b** (workers for frame jobs) with the user before any code: settle its open points one by one
-(queue-full behavior, whether `Wait` spins before sleeping, how tests run with N workers), write them into 4b, then code.
+**Status (2026-12-17):** steps 1, 2, 3, 3b, 4a, 4b, 4c and the client/server hook-up of step 5 are done. `JobSystem`
+(`Submit`, `SubmitBackground`, `Wait`, `JobCounter::IsDone`, frame workers, background threads) and `ParallelFor`
+work. 4b passed all tests; 4b and 4c are not committed yet, and 4c is not yet built/tested. The apps still pass
+default settings (no threads), so games run everything inline. **Next: plan 4d** (config hook-up) with the user before
+any code: default worker counts, per-platform caps, workers in the headless client.
 
 ## Where it lives
 - `moksha/shared/jobs/`, namespace `ME::Jobs`, in `Moksha_Shared`, so clients, servers and tools can all use it.
@@ -98,21 +98,62 @@ Each step builds and runs on its own; stop after each one.
      - Docs: cookbook "Background jobs" (polled loading screen; save = serialize in job, `Vfs` write on main thread
        once `IsDone`; fire-and-forget freeing old level data; rules: counter outlives job, game `End()` waits,
        split long work on the web), `game_guide.md` `jobs` line, `moksha/shared/CLAUDE.md`, mark 4a done.
-   - **4b. Workers for frame jobs** (next; draft, not yet discussed): `std::thread` workers, one `std::mutex` + `std::condition_variable`, a
-     fixed-capacity ring of `{Job, JobCounter*}` sized by `queueCapacity` (allocated in `Init`). `Submit` queues;
-     `Wait` runs queued frame jobs, then sleeps on the condition variable until its counter is 0; `End` drains the
-     queue, then stops and joins the workers. No-nesting check: refuse calls from a worker thread id. Link
-     `Threads::Threads`; `ME_WEB` forces 0 workers. Tests run with 0 and N workers.
-   - **4c. Background queue:** a second ring; workers take frame jobs first, background jobs only when the frame
-     queue is empty and fewer than `backgroundWorkers` are already on one. `Wait` never runs a background job.
-     `Init(workers, backgroundWorkers, queueCapacity)`. `End` drains both queues.
+   - **4b. Workers for frame jobs** (done 2026-12-17).
+     - `Init(workerCount, queueCapacity)` starts `workerCount` `std::thread`s, held in a fixed array capped by a new
+       `Constants::MaxJobWorkerCount` (16); more → false. The queue is a private head/count ring of
+       `{Job, JobCounter*}` with `queueCapacity` slots, allocated once in `Init` and freed in `End` (`RingBuffer`
+       overwrites when full, so it is not used).
+     - One `std::mutex` guards the ring; two `std::condition_variable`s: "work queued" (workers sleep on it) and
+       "a job finished" (`Wait` sleeps on it).
+     - Worker loop: sleep until a job is queued or stopping; pop under the lock, run it outside the lock, decrement
+       its counter (release); when a counter reaches 0, notify "job finished" (under the lock, so no lost wake-up).
+     - **Queue full:** `Submit` runs the job inline on the caller and returns true. false stays for real errors
+       (null `fn`, no `Init`, wrong thread), so callers never need a fallback branch.
+     - `Wait(counter)`: while the counter is not 0, pop and run queued jobs on the caller; when the queue is empty,
+       sleep on "job finished" until the counter is 0. **No spin** before sleeping; revisit in 4e if latency shows.
+     - `End()`: sets a stop flag, wakes all workers; they empty the queue, then exit; joined.
+     - **No-nesting check: owner thread id.** `Init` stores `std::this_thread::get_id()`; `Submit`,
+       `SubmitBackground`, `Wait` and `End` from any other thread log an error and refuse (one compare; also catches
+       threads that are not our workers). Replaces the earlier "keep worker ids" idea.
+     - **Web:** `ME_WEB` builds have no threads: `Init` with workers > 0 logs a warning and runs with 0 (inline), so
+       a game's config still works there. `GetWorkerCount` then returns 0.
+     - CMake: `find_package(Threads REQUIRED)` and link `Threads::Threads` to `Moksha_Shared`, except on web.
+     - `SubmitBackground` still calls `Submit` (frame queue); its own queue comes in 4c. Apps keep passing 0 workers.
+     - Tests (with 3 workers): many jobs all finish (atomic total); `ParallelFor` visits every index exactly once
+       (atomic count per index); queue capacity 2 with 100 jobs all run (full → inline); `End` runs what is still
+       queued; `Submit` from inside a job is refused; `Init` above the cap fails. `InitRejectsWorkersForNow` goes.
+     - Docs: header comments, `moksha/shared/CLAUDE.md`; guide/cookbook only lose "inline for now" in 4d, when
+       games actually get workers.
+   - **4c. Background queue** (done 2026-12-17).
+     - **Dedicated background threads** (replaces the shared-pool draft): `backgroundWorkerCount` threads take only
+       background jobs; frame workers take only frame jobs. Frame work never loses a worker to a long job, and
+       `workerCount = 0, backgroundWorkerCount = 1` is valid (frame jobs inline, saves off the main thread).
+     - **`Init(const JobSystemSettings&)`** replaces `Init(workers, capacity)`. `class JobSystemSettings` (in
+       `job_system.h`): `workerCount = 0`, `backgroundWorkerCount = 0`, `queueCapacity = MaxQueuedJobCount`,
+       `backgroundQueueCapacity = MaxQueuedBackgroundJobCount`. Default settings = inline mode, safe everywhere.
+       New constants: `MaxBackgroundJobWorkerCount = 4`, `MaxQueuedBackgroundJobCount = 64`. Errors: a count above
+       its cap, or a pool with threads and queue capacity 0 → false. Web forces both counts to 0 (one warning).
+     - Queues: a small private ring class used for both; one mutex; condition variables "frame work queued",
+       "background work queued", "a job finished". Background threads notify "job finished" like frame workers.
+     - `SubmitBackground`: same errors as `Submit` (null `fn`, no `Init`, not the owner thread → false). 0 background
+       workers → runs inline, true. **Background queue full → false with a warning;** nothing runs and the caller
+       keeps ownership of the context (4a rule), so it can retry next frame. Never runs a long job inline when full.
+     - `Wait` helps only with the frame queue; waiting on a background counter sleeps until it is done.
+     - `End`: stop flag, wake both pools; each empties its own queue, then exits; all joined.
+     - Call sites: `ClientApp` and `ServerApp` pass default `JobSystemSettings` (0 and 0) until 4d.
+     - Tests: a test-local helper builds settings; existing tests move to it. New (1 background worker): a background
+       job runs off the caller's thread (records its thread id) and `Wait` on its counter returns; frame workers 0 +
+       background 1 works; full background queue (capacity 1, first job held on a flag until released) → false and
+       the context is untouched; `End` runs queued background jobs; fire-and-forget job frees its context on the
+       thread; caps and zero capacity fail. Thread-dependent tests skipped on web.
+     - Docs: header comments, cookbook "Background jobs" (full queue → false, retry; "no background threads, always
+       on web" runs inline), `moksha/shared/CLAUDE.md`. Guide `jobs` line unchanged until 4d.
    - **4d. Config hook-up:** `AppConfig::jobWorkers` / `backgroundJobWorkers`, `[jobs] workers= backgroundWorkers=`,
      command line, `ServerApp` reads `[jobs]`. Default worker count, cap and per-platform rules decided here.
      First step where games actually run in parallel. Docs: guide settings line, cookbook, CLAUDE.md files.
    - **4e. Verification:** a stress test (many tiny jobs, repeated `ParallelFor`); Raspberry Pi (Linux ARM64),
      an Android device, and a ThreadSanitizer build (clang/gcc `-fsanitize=thread`; MSVC has none).
-   - Open (to settle per sub-step): what `Submit` does when the queue is full; whether `Wait` spins briefly before
-     sleeping; default worker count and cap; workers in the headless client.
+   - Open (to settle in 4d): default worker count and per-platform cap; workers in the headless client.
 5. **Hook-up**: done early (2026-11-20): `ClientApp` (`Engine::jobs`) and `ServerApp` (`GetJobs()`) each own a
    `JobSystem` (0 workers, `Constants::MaxQueuedJobCount`); guide and cookbook updated. Left: worker count from `AppConfig`
    (`settings.ini` `[jobs] workers=`, default `hardware_concurrency() - 1`, capped, 0 on web). Update
@@ -125,14 +166,14 @@ Long work that spans frames (map generation, saving, loading), kept apart from p
   - **Fire and forget:** `counter` = null. The job owns its context and frees it itself; the engine never does.
   - **Checked:** a counter that outlives the job (a member), polled with `IsDone` every frame or now and then
     (loading screen). `Wait` on it still works when the result is needed now.
-- Two queues: frame jobs (`Submit`) first; background jobs only when the frame queue is empty, and on at most
-  `backgroundWorkers` workers at once. `Wait` helps only with frame jobs, so the main thread never picks up a long one.
+- Two queues on separate threads (4c): frame workers take only frame jobs, `backgroundWorkers` dedicated threads take
+  only background jobs. `Wait` helps only with frame jobs, so the main thread never picks up a long one.
 - `End()` runs every queued job (background too) before stopping workers, so a save started before quitting
   completes. Game `End()` waits on its checked counters before deleting what those jobs use.
 - **Config:** `AppConfig::jobWorkers` and `AppConfig::backgroundJobWorkers` (engine default 1); the game overrides in
   `CreateGame`, then `settings.ini` `[jobs] workers= backgroundWorkers=`, then the command line. `ClientApp` passes
   them to `JobSystem::Init`; `ServerApp` reads the same `[jobs]` keys from its `settings.ini`.
-- **0 workers (web):** `SubmitBackground` runs the job inline, like `Submit`; a long job freezes that frame, which is
+- **0 background workers (always on web):** `SubmitBackground` runs the job inline, like `Submit`; a long job freezes that frame, which is
   expected on one thread. Long work on the web is split across frames by the game; the cookbook says so.
 - **Jobs and `Vfs`:** jobs never call `Vfs` (not checked for use off the main thread; web `user_data/` syncs to
   IndexedDB). Saving: copy the data on the main thread, serialize/compress it in a checked background job, then
@@ -147,9 +188,9 @@ Long work that spans frames (map generation, saving, loading), kept apart from p
 
 ## Open questions
 - ~~Who may submit~~ Decided 2026-12-06: **no nested jobs for now.** Only the thread that owns the `JobSystem` (the
-  main thread) calls `Submit`, `SubmitBackground`, `Wait` and `ParallelFor`; a job never does. In step 4 the
-  `JobSystem` keeps its workers' thread ids and logs an error (and refuses) when a worker calls them, without a
-  global or `thread_local`. Nesting can come later; it needs a worker that waits to help run queued jobs.
+  main thread) calls `Submit`, `SubmitBackground`, `Wait` and `ParallelFor`; a job never does. From 4b the
+  `JobSystem` stores its owner's thread id at `Init` and logs an error (and refuses) when any other thread calls
+  them, without a global or `thread_local`. Nesting can come later; it needs a worker that waits to help run queued jobs.
 - Should mobile cap workers lower (big.LITTLE cores, battery), e.g. at 3?
 - Determinism: results from `ParallelFor` must not depend on chunk order; anything reduced across chunks (sums,
   `FP_24_8` physics) needs per-chunk outputs combined in index order. Document this as a rule for game code.

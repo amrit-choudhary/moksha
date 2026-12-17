@@ -5,7 +5,6 @@
 
 #include "moksha/logging/logging.h"
 #include "moksha/shared/file_io/ini/ini_parser.h"
-#include "moksha/shared/misc/engine_limits.h"
 #include "moksha/shared/misc/utils.h"
 #include "moksha/shared/net/networking.h"
 #include "moksha/shared/platform/exe_path.h"
@@ -36,8 +35,8 @@ bool ME::ServerApp::Init(int argc, char** argv, IGameServerListener& inListener)
     timers.Init(timeConfig.fixedStepFPS);
     timersStarted = true;
 
-    // Inline mode (0 workers) until worker threads exist.
-    if (!jobs.Init(0, Constants::MaxQueuedJobCount)) {
+    // Default settings = no threads, every job inline; thread counts come from settings.ini in step 4d.
+    if (!jobs.Init(Jobs::JobSystemSettings{})) {
         return false;
     }
     jobsStarted = true;
